@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Outil de Navigation - Expert avec Export/Import</title>
+    
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    
+    <style>
+        body { margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; display: flex; height: 100vh; }
+        #map { flex-grow: 1; height: 100%; cursor: crosshair; }
+        #sidebar {
+            width: 340px; background-color: #f8f9fa; padding: 20px;
+            box-shadow: -2px 0 5px rgba(0,0,0,0.1); display: flex; flex-direction: column;
+            gap: 15px; z-index: 1000; overflow-y: auto;
+        }
+        h2 { margin-top: 0; color: #2c3e50; font-size: 1.2rem; }
+        h3 { font-size: 1rem; color: #555; border-bottom: 2px solid #ddd; padding-bottom: 5px; }
+        .control-group { background: white; padding: 15px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.05); }
+        label { display: block; margin-bottom: 5px; font-weight: bold; font-size: 0.9rem; }
+        input, select { width: 100%; padding: 8px; margin-bottom: 10px; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box; }
+        button {
+            width: 100%; padding: 10px; border: none; border-radius: 4px; cursor: pointer; font-size: 1rem; transition: background 0.3s; margin-top: 5px;
+        }
+        .btn-primary { background-color: #007bff; color: white; }
+        .btn-primary:hover { background-color: #0056b3; }
+        .btn-secondary { background-color: #6c757d; color: white; }
+        .btn-secondary:hover { background-color: #5a6268; }
+        .info-box { font-size: 0.85rem; color: #666; background: #e9ecef; padding: 10px; border-radius: 4px; margin-top: 10px; }
+        .island-label { background: transparent; border: none; font-size: 20px; text-shadow: 2px 2px 2px white; }
+
+        /* --- STYLES DE LA BOUSSOLE --- */
+        .compass-container {
+            position: relative; width: 150px; height: 150px; margin: 10px auto;
+            border-radius: 50%; border: 5px solid #333;
+            background: radial-gradient(circle, #fff 0%, #eee 100%);
+            box-shadow: 0 4px 8px rgba(0,0,0,0.2);
+        }
+        .compass-labels span { position: absolute; font-weight: bold; color: #555; font-size: 14px; }
+        .label-n { top: 5px; left: 50%; transform: translateX(-50%); color: red !important; }
+        .label-s { bottom: 5px; left: 50%; transform: translateX(-50%); }
+        .label-e { right: 10px; top: 50%; transform: translateY(-50%); }
+        .label-w { left: 10px; top: 50%; transform: translateY(-50%); }
+        
+        .compass-needle {
+            position: absolute; top: 50%; left: 50%; width: 6px; height: 110px;
+            background: linear-gradient(to bottom, red 50%, black 50%);
+            transform-origin: center center; transform: translate(-50%, -50%) rotate(0deg); 
+            clip-path: polygon(50% 0%, 0% 100%, 100% 100%);
+            margin-top: -55px; margin-left: -3px;
+            transition: transform 1s cubic-bezier(0.4, 2.5, 0.4, 0.8);
+        }
+        .needle-center {
+            position: absolute; top: 50%; left: 50%; width: 12px; height: 12px;
+            background: gold; border-radius: 50%; transform: translate(-50%, -50%);
+            box-shadow: 0 1px 2px rgba(0,0,0,0.5); z-index: 10;
+        }
+        #compass-value { text-align: center; font-weight: bold; font-size: 1.2rem; margin-top: 10px; color: #007bff; }
+    </style>
+</head>
+<body>
+
+    <div id="map"></div>
+
+    <div id="sidebar">
+        <h2>🧭 Navigation Master</h2>
+
+        <div class="control-group">
+            <h3>Mode d'interaction</h3>
+            <select id="modeSelect">
+                <option value="none" selected>🖐️ Déplacement (Pan)</option>
+                <option value="island">🏝️ Créer une Île</option>
+                <option value="navigation">📏 Calcul de Cap (Boussole)</option>
+            </select>
+            <div class="info-box" id="modeInfo">
+                Sélectionnez un mode ci-dessus.
+            </div>
+        </div>
+
+        <div class="control-group" id="compass-section" style="display:none;">
+            <h3>Boussole de Navigation</h3>
+            <div class="compass-container">
+                <div class="compass-labels">
+                    <span class="label-n">N</span><span class="label-e">E</span>
+                    <span class="label-s">S</span><span class="label-w">W</span>
+                </div>
+                <div class="compass-needle" id="needle"></div>
+                <div class="needle-center"></div>
+            </div>
+            <div id="compass-value">--°</div>
+            <p style="font-size:0.8rem; text-align:center; color:#666;">Cliquez Origine -> Destination</p>
+        </div>
+
+        <div class="control-group">
+            <h3>⛵ Nouveau Trajet</h3>
+            <div class="info-box" style="margin-bottom: 10px; background-color: #d4edda; color: #155724;">
+                Départ : <strong id="startPointName">Île Centrale</strong>
+            </div>
+
+            <label>Nom</label>
+            <input type="text" id="trajName" placeholder="Nom du trajet">
+
+            <label>Cap (Degrés)</label>
+            <input type="number" id="trajHeading" placeholder="0 à 360" min="0" max="360" step="0.1">
+
+            <label>Durée (sec)</label>
+            <input type="number" id="trajDuration" placeholder="Ex: 3600" min="1">
+
+            <button onclick="addTrajectory()" class="btn-primary">Tracer le trajet</button>
+        </div>
+
+        <div class="control-group">
+            <h3>💾 Sauvegarde & Chargement</h3>
+            
+            <button onclick="exportData()" class="btn-secondary">Exporter les données (JSON)</button>
+
+            <label for="importFile" style="margin-top: 15px;">Charger un fichier JSON :</label>
+            <input type="file" id="importFile" accept=".json" style="padding: 3px;">
+            
+            <button onclick="importData()" class="btn-primary">Importer et Recharger la Carte</button>
+        </div>
+        
+        <div class="control-group">
+            <h3>Journal</h3>
+            <ul id="log" style="padding-left: 20px; font-size: 0.85rem; margin: 0;"></ul>
+        </div>
+    </div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script>
+        // --- Constantes ---
+        const R = 6371000; 
+        const SPEED = 1; 
+
+        // --- Init Carte ---
+        const initialLat = 0; 
+        const initialLng = 0;
+        const map = L.map('map').setView([initialLat, initialLng], 13);
+
+        L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: 'OSM' }).addTo(map);
+
+        // --- Variables Globales ---
+        let lastPoint = { lat: initialLat, lng: initialLng, name: "Île Centrale" };
+        let pathCounter = 1;
+        
+        // NOUVEAU : Tableau pour stocker toutes les données
+        let mapData = []; 
+        let drawnLayers = L.layerGroup().addTo(map); // Groupe pour toutes les couches dessinées (facile à effacer)
+        
+        // Variables Navigation
+        let navStep = 0; 
+        let navStartMarker = null;
+        let navLine = null;
+        let navStartPoint = null;
+
+        // --- Icones ---
+        const islandIcon = L.divIcon({ html: '🏝️', className: 'island-label', iconSize: [30, 30], iconAnchor: [15, 15] });
+        const pointIcon = L.divIcon({ html: '📍', className: 'island-label', iconSize: [20, 20], iconAnchor: [10, 20] });
+        const navStartIcon = L.divIcon({ html: '🟢', className: 'island-label', iconSize: [20, 20], iconAnchor: [10, 10] });
+
+        // --- Maths ---
+        function toRad(deg) { return deg * Math.PI / 180; }
+        function toDeg(rad) { return rad * 180 / Math.PI; }
+
+        function calculateDestination(lat1, lon1, bearingDeg, distanceMeters) {
+            const brng = toRad(bearingDeg);
+            const lat1Rad = toRad(lat1);
+            const lon1Rad = toRad(lon1);
+            const lat2Rad = Math.asin(Math.sin(lat1Rad) * Math.cos(distanceMeters / R) + Math.cos(lat1Rad) * Math.sin(distanceMeters / R) * Math.cos(brng));
+            const lon2Rad = lon1Rad + Math.atan2(Math.sin(brng) * Math.sin(distanceMeters / R) * Math.cos(lat1Rad), Math.cos(distanceMeters / R) - Math.sin(lat1Rad) * Math.sin(lat2Rad));
+            return { lat: toDeg(lat2Rad), lng: toDeg(lon2Rad) };
+        }
+
+        function calculateBearing(lat1, lng1, lat2, lng2) {
+            const y = Math.sin(toRad(lng2 - lng1)) * Math.cos(toRad(lat2));
+            const x = Math.cos(toRad(lat1)) * Math.sin(toRad(lat2)) -
+                      Math.sin(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.cos(toRad(lng2 - lng1));
+            const theta = Math.atan2(y, x);
+            return (toDeg(theta) + 360) % 360;
+        }
+
+        // --- Fonctions Carte & Données ---
+
+        /**
+         * Crée un marqueur sur la carte à partir d'un objet de données.
+         * @param {Object} data - L'objet contenant les données du point.
+         */
+        function drawMarker(data) {
+            const icon = data.type === 'island' ? islandIcon : pointIcon;
+            const marker = L.marker([data.lat, data.lng], {icon: icon}).addTo(drawnLayers);
+            marker.bindPopup(`<b>${data.name}</b><br>Lat: ${data.lat.toFixed(4)}, Lng: ${data.lng.toFixed(4)}`);
+            marker.on('click', () => { updateStartPoint(data.lat, data.lng, data.name); L.DomEvent.stopPropagation; });
+            return marker;
+        }
+        
+        /**
+         * Crée une ligne de trajet sur la carte à partir d'un objet de données.
+         * @param {Object} data - L'objet contenant les données du trajet.
+         */
+        function drawTrajectory(data) {
+            const latlngs = [[data.start.lat, data.start.lng], [data.end.lat, data.end.lng]];
+            L.polyline(latlngs, { 
+                color: 'red', weight: 3, opacity: 0.7, dashArray: '5, 10' 
+            }).addTo(drawnLayers).bindPopup(`<b>Trajet : ${data.name}</b><br>Cap: ${data.bearing.toFixed(1)}°`);
+        }
+
+
+        // Fonction pour initialiser et ajouter le point de départ
+        function initializeStartingPoint(lat, lng, name, type) {
+            const pointData = { id: Date.now(), type: type, name: name, lat: lat, lng: lng };
+            mapData.push(pointData);
+            drawMarker(pointData);
+            updateStartPoint(lat, lng, name);
+        }
+
+        // Ajout de l'île de départ au chargement
+        initializeStartingPoint(initialLat, initialLng, "Île Centrale", 'island');
+
+
+        function updateStartPoint(lat, lng, name) {
+            lastPoint = { lat, lng, name };
+            document.getElementById('startPointName').innerText = name;
+        }
+
+        function addIsland(lat, lng, name) {
+            const pointData = { 
+                id: Date.now(), 
+                type: 'island', 
+                name: name, 
+                lat: lat, 
+                lng: lng 
+            };
+            mapData.push(pointData);
+            drawMarker(pointData);
+            logAction(`Île "${name}" créée.`);
+        }
+
+
+        function addTrajectory() {
+            const name = document.getElementById('trajName').value || `Trajet ${pathCounter}`;
+            const heading = parseFloat(document.getElementById('trajHeading').value);
+            const duration = parseFloat(document.getElementById('trajDuration').value);
+
+            if (isNaN(heading) || isNaN(duration)) { alert("Veuillez entrer un cap et une durée valides."); return; }
+
+            const distance = duration * SPEED;
+            const destination = calculateDestination(lastPoint.lat, lastPoint.lng, heading, distance);
+            
+            // 1. Enregistrement du trajet
+            const trajectoryData = {
+                id: Date.now() + 1,
+                type: 'trajectory',
+                name: name,
+                bearing: heading,
+                distance: distance,
+                start: { lat: lastPoint.lat, lng: lastPoint.lng },
+                end: destination
+            };
+            mapData.push(trajectoryData);
+            drawTrajectory(trajectoryData);
+
+            // 2. Enregistrement du nouveau point d'arrivée (pour le prochain départ)
+            const endPointName = "Fin: " + name;
+            const endPointData = {
+                id: Date.now() + 2,
+                type: 'point',
+                name: endPointName,
+                lat: destination.lat,
+                lng: destination.lng
+            };
+            mapData.push(endPointData);
+            drawMarker(endPointData);
+
+            logAction(`Trajet "${name}" (${heading.toFixed(1)}°, ${duration}s)`);
+            updateStartPoint(destination.lat, destination.lng, endPointName);
+            pathCounter++;
+            
+            document.getElementById('trajHeading').value = "";
+            document.getElementById('trajDuration').value = "";
+        }
+
+        function logAction(text) {
+            const ul = document.getElementById('log');
+            const li = document.createElement('li');
+            li.textContent = text;
+            ul.prepend(li);
+        }
+        
+        // --- Fonctions Export/Import ---
+
+        function exportData() {
+            const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(mapData));
+            const downloadAnchorNode = document.createElement('a');
+            downloadAnchorNode.setAttribute("href", dataStr);
+            downloadAnchorNode.setAttribute("download", "map_data.json");
+            document.body.appendChild(downloadAnchorNode); 
+            downloadAnchorNode.click();
+            downloadAnchorNode.remove();
+            logAction("Données exportées en map_data.json");
+        }
+
+        function importData() {
+            const fileInput = document.getElementById('importFile');
+            const file = fileInput.files[0];
+            if (!file) {
+                alert("Veuillez sélectionner un fichier JSON à importer.");
+                return;
+            }
+
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                try {
+                    const importedData = JSON.parse(e.target.result);
+                    
+                    // Validation simple
+                    if (!Array.isArray(importedData)) {
+                        throw new Error("Le fichier JSON n'est pas un tableau valide.");
+                    }
+                    
+                    // Effacer l'ancienne carte et les données
+                    clearMapAndData();
+
+                    // Charger les nouvelles données
+                    mapData = importedData;
+                    
+                    // Retracer tous les éléments et déterminer le dernier point
+                    let lastKnownPoint = null;
+                    mapData.forEach(item => {
+                        if (item.type === 'island' || item.type === 'point') {
+                            drawMarker(item);
+                            lastKnownPoint = item; // Le dernier point dessiné est le dernier point connu
+                        } else if (item.type === 'trajectory') {
+                            drawTrajectory(item);
+                        }
+                    });
+
+                } catch (error) {
+                    alert("Erreur lors de l'importation du fichier : " + error.message);
+                    logAction("Échec de l'importation des données.");
+                }
+            };
+            reader.readAsText(file);
+        }
+
+        function clearMapAndData() {
+            drawnLayers.clearLayers();
+            mapData = [];
+            pathCounter = 1;
+            // Réinitialiser le point de départ à l'île centrale (non dessinée ici)
+            lastPoint = { lat: initialLat, lng: initialLng, name: "Île Centrale" }; 
+        }
+
+        // --- GESTION DES CLICS ---
+        map.on('click', function(e) {
+            const mode = document.getElementById('modeSelect').value;
+            
+            if (mode === 'island') {
+                const name = prompt("Nom de l'île ?", "Nouvelle Île");
+                if (name) addIsland(e.latlng.lat, e.latlng.lng, name);
+            }
+            else if (mode === 'navigation') {
+                if (navStep === 0) {
+                    if (navStartMarker) map.removeLayer(navStartMarker);
+                    if (navLine) map.removeLayer(navLine);
+                    navStartMarker = L.marker(e.latlng, {icon: navStartIcon}).addTo(map);
+                    navStartPoint = e.latlng;
+                    navStep = 1;
+                    document.getElementById('modeInfo').innerHTML = "Origine définie. <br><b>Cliquez sur la destination.</b>";
+                } 
+                else if (navStep === 1) {
+                    const bearing = calculateBearing(navStartPoint.lat, navStartPoint.lng, e.latlng.lat, e.latlng.lng);
+                    navLine = L.polyline([navStartPoint, e.latlng], {color: 'blue', weight: 2}).addTo(map);
+                    updateCompass(bearing);
+                    logAction(`Cap calculé : ${bearing.toFixed(1)}°`);
+                    document.getElementById('modeInfo').innerHTML = `Cap : <b>${bearing.toFixed(1)}°</b>. Recommencer ?`;
+                    navStep = 0; 
+                }
+            }
+        });
+
+        function updateCompass(degrees) {
+            const needle = document.getElementById('needle');
+            const val = document.getElementById('compass-value');
+            needle.style.transform = `translate(-50%, -50%) rotate(${degrees}deg)`;
+            val.innerText = degrees.toFixed(1) + "°";
+        }
+
+        document.getElementById('modeSelect').addEventListener('change', (e) => {
+            const info = document.getElementById('modeInfo');
+            const compassSection = document.getElementById('compass-section');
+            navStep = 0;
+            if(navStartMarker) map.removeLayer(navStartMarker);
+            if(navLine) map.removeLayer(navLine);
+
+            if(e.target.value === 'island') {
+                info.innerText = "Cliquez pour créer une île.";
+                map.getContainer().style.cursor = "pointer";
+                compassSection.style.display = "none";
+            } else if (e.target.value === 'navigation') {
+                info.innerText = "Cliquez sur un premier point (Origine).";
+                map.getContainer().style.cursor = "crosshair";
+                compassSection.style.display = "block";
+            } else {
+                info.innerText = "Mode déplacement.";
+                map.getContainer().style.cursor = "grab";
+                compassSection.style.display = "none";
+            }
+        });
+    </script>
+</body>
+</html>
